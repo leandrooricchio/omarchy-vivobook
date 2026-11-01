@@ -164,7 +164,10 @@ The ASUS Windows driver turns the touchpad edges into sliders; this recreates it
 
 Tune it live (the daemon reloads on the fly): `vivobook-ctl edge set zonePct 6`,
 `vivobook-ctl edge set stepPx 80`, `vivobook-ctl edge set top none`. Stopping the daemon
-releases the touchpad and removes the virtual device. Note that Omarchy's own *touchpad
+releases the touchpad and removes the virtual device. After suspend/resume the daemon releases
+the touchpad, waits a few seconds for the resume to settle, then re-creates the virtual device from
+the kernel's current contact state, so a touch lost during sleep cannot leave a phantom finger
+behind. Note that Omarchy's own *touchpad
 disable* toggle only disables the physical device by name, so switch edge slides off as well if
 you want the pad fully dead.
 
