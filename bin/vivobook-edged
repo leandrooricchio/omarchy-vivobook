@@ -11,11 +11,14 @@ that lands on an edge zone and slides along it:
 
 Everything else (taps in the zone, two-finger scroll, clicks) is passed
 through untouched, with at most a short delay while a touch is being judged.
-After a suspend/resume the touchpad is released and the clone re-created, so
+After a suspend/resume the touchpad is released and, once the resume has settled,
+the clone re-created from the kernel's contact state, so
 touches whose release was lost while asleep cannot leave a stuck finger behind.
 Needs python-evdev and read access to the touchpad + /dev/uinput (setup.sh).
 """
 
+import array
+import fcntl
 import glob
 import json
 import os
@@ -41,6 +44,8 @@ DEFAULTS = {"zonePct": 4, "stepPx": 40, "deadzoneBottomPct": 15,
 CANDIDATE_TIMEOUT = 0.15   # seconds a zone touch may sit still before it is passed through
 DEBOUNCE = 0.06            # seconds between dispatched actions
 RETRY_SECONDS = 3
+RESUME_SETTLE = 3          # seconds to wait after resume before grabbing again
+DIAG_SECONDS = 30          # log event-flow stats this long after a post-resume re-grab
 
 ACTIONS = {
     "brightness": (["omarchy-brightness-display", "+5%"], ["omarchy-brightness-display", "5%-"]),
@@ -75,6 +80,17 @@ def find_touchpad():
     return None
 
 
+def mt_tracking_ids(dev, nslots):
+    """Current ABS_MT_TRACKING_ID of every slot, as the kernel sees it (EVIOCGMTSLOTS)."""
+    buf = array.array("i", [E.ABS_MT_TRACKING_ID] + [-1] * nslots)
+    req = (2 << 30) | (buf.itemsize * len(buf) << 16) | (ord("E") << 8) | 0x0A
+    try:
+        fcntl.ioctl(dev.fd, req, buf, True)
+    except OSError:
+        return [-1] * nslots
+    return list(buf[1:])
+
+
 class Slot:
     __slots__ = ("id", "x", "y")
 
@@ -90,6 +106,9 @@ class EdgeDaemon:
         self.dev = None
         self.ui = None
         self.last_wall, self.last_mono = time.time(), time.monotonic()
+        self.diag_until = 0.0
+        self.diag_next = 0.0
+        self.frames_in = self.frames_out = 0
         signal.signal(signal.SIGTERM, self._term)
         signal.signal(signal.SIGINT, self._term)
         signal.signal(signal.SIGHUP, self._hup)
@@ -122,6 +141,15 @@ class EdgeDaemon:
         self.yinfo = absmap.get(E.ABS_MT_POSITION_Y) or absmap.get(E.ABS_Y)
         self.slots = [Slot() for _ in range(max(2, (absmap.get(E.ABS_MT_SLOT).max + 1) if absmap.get(E.ABS_MT_SLOT) else 10))]
         self.cur_slot = 0
+        # Start from the kernel's view of which slots hold a contact, not "none":
+        # otherwise a contact that was active at grab time is invisible to us.
+        live = []
+        for i, tid in enumerate(mt_tracking_ids(dev, len(self.slots))):
+            self.slots[i].id = tid
+            if tid >= 0:
+                live.append(i)
+        if live:
+            log(f"kernel reports active contacts in slots {live} at grab time")
         self.reset_gesture()
         self.apply_config()
         clone = self.ui.device.path if getattr(self.ui, "device", None) else CLONE_NAME
@@ -213,6 +241,7 @@ class EdgeDaemon:
     # ----------------------------------------------------------------- event plumbing
 
     def forward(self, frame):
+        self.frames_out += 1
         for ev in frame:
             self.ui.write_event(ev)
         self.ui.syn()
@@ -239,7 +268,17 @@ class EdgeDaemon:
                 clicked = True
         return clicked
 
+    def diag(self):
+        now = time.monotonic()
+        if now >= self.diag_until or now < self.diag_next:
+            return
+        self.diag_next = now + 5
+        active = [i for i, s in enumerate(self.slots) if s.id >= 0]
+        log(f"diag: frames in {self.frames_in} out {self.frames_out}; "
+            f"state {self.state}; active slots {active}")
+
     def handle_frame(self, frame):
+        self.frames_in += 1
         was_touching = self.fingers() > 0
         clicked = self.track(frame)
         n = self.fingers()
@@ -315,12 +354,23 @@ class EdgeDaemon:
         frame = []
         while not self.stop:
             if self.resumed() and self.dev:
-                log("resume detected; re-creating clone")
+                # Release now, but re-grab only once the touchpad (i2c-hid) and
+                # the compositor have finished resuming: a clone created mid-resume
+                # was observed to end up with a phantom finger held down.
+                log(f"resume detected; releasing touchpad, re-grabbing in {RESUME_SETTLE}s")
                 self.close()
                 frame = []
+                time.sleep(RESUME_SETTLE)
+                self.resumed()        # don't count the settle sleep as another resume
+                if self.open():
+                    self.frames_in = self.frames_out = 0
+                    self.diag_until = time.monotonic() + DIAG_SECONDS
+                    self.diag_next = 0.0
+                continue
             if not self.dev and not self.open():
                 time.sleep(RETRY_SECONDS)
                 continue
+            self.diag()
             if self.reload:
                 self.reload = False
                 self.apply_config()
