@@ -81,7 +81,6 @@ Panel {
   function setCopilot(preset) { run(["copilot", "set", String(preset)]) }
   function setCopilotCommand(cmd) { if (cmd && cmd.trim().length) run(["copilot", "set", "custom", "--command", cmd.trim()]) }
   function setGesture(key, value) { run(["gestures", "set", String(key), String(value)]) }
-  function toggleGesture(key) { setGesture(key, root.gestures[key] ? "off" : "on") }
   function toggleEdge() { run(["edge", root.edge.daemon === "active" ? "disable" : "enable"]) }
   function copySetupCommand() {
     copyProc.command = ["bash", "-c", "printf %s \"$1\" | wl-copy", "_", String(Model.get(root.st, "setupCommand", ""))]
@@ -125,7 +124,7 @@ Panel {
       case "effect": idx = Model.indexOf(root.rgb.modes, root.rgb.mode); break
       case "profile": idx = Model.indexOf(root.profile.choices, root.profile.platform); break
       case "charge": idx = Model.indexOf(root.charge.limits, root.charge.limit); break
-      case "gestures": idx = Model.indexOf(root.gestures.actions, root.gestures[row.key]); break
+      case "gestures": var sl = Model.gestureSlot(root.st, row.key); idx = Model.indexOf(Model.optionValues(sl), sl ? sl.value : ""); break
     }
     root.focusCol = Model.clampCol(row, idx < 0 ? 0 : idx)
   }
@@ -152,8 +151,8 @@ Panel {
       case "charge": setCharge(root.charge.limits[root.focusCol]); break
       case "copilot": copilotDropdown.toggle(); break
       case "gestures":
-        if (row.kind === "toggle") toggleGesture(row.key)
-        else setGesture(row.key, root.gestures.actions[root.focusCol])
+        var v = Model.optionValues(Model.gestureSlot(root.st, row.key))[root.focusCol]
+        if (v !== undefined) setGesture(row.key, v)
         break
       case "edge": toggleEdge(); break
       case "setup": copySetupCommand(); break
@@ -594,53 +593,38 @@ Panel {
             PanelSectionHeader { text: "TOUCHPAD GESTURES"; foreground: root.fg; fontFamily: root.ff }
 
             Repeater {
-              model: [
-                { key: "workspace3", label: "3-finger swipe ↔", description: "Switch workspace" },
-                { key: "move4", label: "4-finger swipe ↔", description: "Move window to next / previous workspace" },
-                { key: "pinchFloat", label: "Pinch", description: "Toggle floating for the focused window" }
-              ]
-              Toggle {
+              model: root.gestures.slots || []
+              Column {
                 required property var modelData
                 required property int index
                 width: parent.width
-                label: modelData.label
-                description: modelData.description
-                checked: root.gestures[modelData.key] === true
-                hasCursor: root.cursorOn("gestures", index)
-                foreground: root.fg
-                fontFamily: root.ff
-                onClicked: root.toggleGesture(modelData.key)
-                onHovered: function(h) { if (h) root.hoverCursor("gestures", index, 0) }
-              }
-            }
-
-            Repeater {
-              model: [
-                { key: "up3", label: "3-finger swipe ↑", row: 3 },
-                { key: "down3", label: "3-finger swipe ↓", row: 4 }
-              ]
-              Item {
-                required property var modelData
-                width: parent.width
-                implicitHeight: swipeGroup.implicitHeight
-                Text {
-                  id: swipeLabel
-                  text: modelData.label
-                  width: Style.space(120)
-                  color: root.fg; font.family: root.ff; font.pixelSize: Style.font.bodySmall
-                  anchors.left: parent.left; anchors.verticalCenter: parent.verticalCenter
+                spacing: Style.space(4)
+                Item {
+                  width: parent.width
+                  implicitHeight: swipeLabel.implicitHeight
+                  Text {
+                    id: swipeLabel
+                    text: modelData.label
+                    anchors.left: parent.left; anchors.verticalCenter: parent.verticalCenter
+                    color: root.fg; font.family: root.ff; font.pixelSize: Style.font.bodySmall
+                  }
+                  Text {
+                    text: Model.gestureCaption(modelData)
+                    anchors.left: swipeLabel.right; anchors.leftMargin: Style.space(10)
+                    anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
+                    horizontalAlignment: Text.AlignRight
+                    elide: Text.ElideRight
+                    color: root.dim; font.family: root.ff; font.pixelSize: Style.font.caption
+                  }
                 }
                 Segmented {
-                  id: swipeGroup
-                  anchors.left: swipeLabel.right
-                  anchors.leftMargin: Style.space(10)
-                  anchors.right: parent.right
+                  width: parent.width
                   fontSize: Style.font.caption
-                  options: (root.gestures.actions || []).map(function(a) { return { value: a, label: Model.actionLabel(a) } })
-                  value: String(root.gestures[modelData.key] || "none")
-                  cursorIndex: root.cursorOn("gestures", modelData.row) ? root.focusCol : -1
+                  options: modelData.options || []
+                  value: String(modelData.value || "")
+                  cursorIndex: root.cursorOn("gestures", index) ? root.focusCol : -1
                   onChanged: function(v) { root.setGesture(modelData.key, v) }
-                  onHovered: function(i, h) { if (h) root.hoverCursor("gestures", modelData.row, i) }
+                  onHovered: function(i, h) { if (h) root.hoverCursor("gestures", index, i) }
                 }
               }
             }

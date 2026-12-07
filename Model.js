@@ -69,13 +69,10 @@ function sections(st) {
   if (caps.profile) out.push({ id: "profile", rows: [{ kind: "group", count: get(st, "profile.choices", []).length }] })
   if (caps.chargeDevice) out.push({ id: "charge", rows: [{ kind: "group", count: get(st, "charge.limits", []).length }] })
   out.push({ id: "copilot", rows: [{ kind: "dropdown" }] })
-  out.push({ id: "gestures", rows: [
-    { kind: "toggle", key: "workspace3" },
-    { kind: "toggle", key: "move4" },
-    { kind: "toggle", key: "pinchFloat" },
-    { kind: "group", key: "up3", count: get(st, "gestures.actions", []).length },
-    { kind: "group", key: "down3", count: get(st, "gestures.actions", []).length }
-  ] })
+  var slots = get(st, "gestures.slots", [])
+  if (slots.length) out.push({ id: "gestures", rows: slots.map(function(sl) {
+    return { kind: "group", key: sl.key, count: (sl.options || []).length }
+  }) })
   out.push({ id: "edge", rows: [{ kind: "toggle", key: "enabled" }] })
   if (!caps.setupDone) out.push({ id: "setup", rows: [{ kind: "button" }] })
   return out
@@ -120,11 +117,19 @@ function cycle(list, value, delta) {
   return list[idx]
 }
 
-function actionLabel(action) {
-  switch (String(action || "")) {
-    case "fullscreen": return "Full"
-    case "maximized": return "Max"
-    case "close": return "Close"
-    default: return "Off"
-  }
+function gestureSlot(st, key) {
+  var slots = get(st, "gestures.slots", [])
+  for (var i = 0; i < slots.length; i++) if (slots[i].key === key) return slots[i]
+  return null
+}
+
+function optionValues(slot) {
+  return ((slot && slot.options) || []).map(function(o) { return o.value })
+}
+
+// Caption under a gesture row: what Omarchy does there, and whether it is in use.
+function gestureCaption(slot) {
+  if (!slot) return ""
+  if (!slot.omarchy) return "No Omarchy default"
+  return (slot.value === "omarchy" ? "Omarchy: " : "Replaces Omarchy: ") + slot.omarchy
 }

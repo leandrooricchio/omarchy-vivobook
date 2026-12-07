@@ -10,6 +10,7 @@ import argparse
 import glob
 import json
 import os
+import re
 import shlex
 import shutil
 import signal
@@ -49,17 +50,42 @@ COPILOT_PRESETS = {
     "custom": ("Custom command", ""),
 }
 
-GESTURE_TOGGLES = {
-    "workspace3": "3-finger swipe left/right: switch workspace",
-    "move4": "4-finger swipe left/right: move window to next workspace",
-    "pinchFloat": "Pinch: toggle floating window",
+# Touchpad gesture slots. Each one is left to Omarchy (its default gestures,
+# Omarchy 4.6+), overridden with one of the plugin's actions, or turned off.
+# "dirs" are every Hyprland direction the slot covers, so an override or "off"
+# unsets all of Omarchy's gestures on them.
+GESTURE_SLOTS = [
+    {"key": "swipe3", "label": "3-finger swipe ↔", "fingers": 3, "dirs": ["horizontal", "left", "right"],
+     "choices": ["workspace"]},
+    {"key": "up3", "label": "3-finger swipe ↑", "fingers": 3, "dirs": ["up"],
+     "choices": ["fullscreen", "maximized", "close"]},
+    {"key": "down3", "label": "3-finger swipe ↓", "fingers": 3, "dirs": ["down"],
+     "choices": ["fullscreen", "maximized", "close"]},
+    {"key": "swipe4", "label": "4-finger swipe ↔", "fingers": 4, "dirs": ["horizontal", "left", "right"],
+     "choices": ["move"]},
+    {"key": "down4", "label": "4-finger swipe ↓", "fingers": 4, "dirs": ["down"],
+     "choices": ["fullscreen", "maximized", "close"]},
+    {"key": "pinch3", "label": "3-finger pinch", "fingers": 3, "dirs": ["pinch"],
+     "choices": ["float"]},
+]
+GESTURE_CHOICE_LABELS = {
+    "omarchy": "Omarchy", "off": "Off", "workspace": "Swipe", "move": "Move",
+    "fullscreen": "Full", "maximized": "Max", "close": "Close", "float": "Float",
 }
-GESTURE_ACTIONS = {
+GESTURE_DISPATCH = {
     "fullscreen": 'hl.dsp.window.fullscreen({ mode = "fullscreen" })',
     "maximized": 'hl.dsp.window.fullscreen({ mode = "maximized" })',
     "close": "hl.dsp.window.close()",
-    "none": None,
+    "float": 'hl.dsp.window.float({ action = "toggle" })',
 }
+# What Omarchy 4.6's defaults do, for the panel; a gesture Omarchy adds later
+# still works, it just shows as "Omarchy default".
+OMARCHY_GESTURE_LABELS = {
+    (3, "left"): "Switch workspace", (3, "right"): "Switch workspace",
+    (3, "up"): "AI console", (3, "down"): "Omarchy menu",
+    (4, "left"): "Move window", (4, "right"): "Move window", (4, "down"): "Fullscreen",
+}
+GESTURES_SCHEMA = 2
 
 DEFAULT_CONFIG = {
     "version": 1,
@@ -67,8 +93,7 @@ DEFAULT_CONFIG = {
     "rgb": {"mode": "static", "color": "7AA2F7", "intensity": 255, "speed": 1.0},
     "charge": {"limit": 100},
     "copilot": {"action": "agent-pick", "command": COPILOT_PRESETS["agent-pick"][1]},
-    "gestures": {"workspace3": True, "up3": "fullscreen", "down3": "none",
-                 "move4": True, "pinchFloat": True},
+    "gestures": {"schema": GESTURES_SCHEMA, **{slot["key"]: "omarchy" for slot in GESTURE_SLOTS}},
     "bindings": {"dashboard": True, "dashboardKey": "SUPER + SHIFT + V"},
     "edge": {"enabled": False, "zonePct": 4, "stepPx": 40, "deadzoneBottomPct": 15,
              "right": "brightness", "left": "volume", "top": "history"},
@@ -109,7 +134,31 @@ def load_config():
             data = json.load(f)
     except (OSError, ValueError):
         data = {}
+    if not isinstance(data, dict):
+        data = {}
+    if data and (data.get("gestures") or {}).get("schema") != GESTURES_SCHEMA:
+        # 0.1.x gesture settings predate Omarchy's own defaults: start over from
+        # Omarchy's. Without Omarchy defaults (before 4.6) that would mean no
+        # gestures at all, so carry the old choices over instead.
+        old = data.pop("gestures", None) or {}
+        cfg = merge(DEFAULT_CONFIG, data)
+        if omarchy_default_gestures() is None:
+            cfg["gestures"].update(migrate_old_gestures(old))
+        save_config(cfg)
+        return cfg
     return merge(DEFAULT_CONFIG, data)
+
+
+def migrate_old_gestures(old):
+    def on(key):
+        return old.get(key, True) is True
+    def action(key, fallback):
+        value = old.get(key, fallback)
+        return value if value in ("fullscreen", "maximized", "close") else "off"
+    return {"swipe3": "workspace" if on("workspace3") else "off",
+            "up3": action("up3", "fullscreen"), "down3": action("down3", "none"),
+            "swipe4": "move" if on("move4") else "off",
+            "pinch3": "float" if on("pinchFloat") else "off"}
 
 
 def save_config(cfg):
@@ -439,8 +488,95 @@ def cmd_copilot(args):
 
 # --------------------------------------------------------------------------- hyprland gestures
 
-def render_hypr(cfg):
-    g = cfg["gestures"]
+# Omarchy 4.6+ loads default touchpad gestures before the toggles, and Hyprland
+# refuses a second gesture on the same fingers and direction ("will be
+# overshadowed"). Unsetting one that does not exist is an error too, so the
+# generated Lua reads Omarchy's gestures file at load time and only unsets the
+# defaults that are really there. Works on older Omarchy (no file: no unsets)
+# and respects omarchy_default_gestures = false.
+HYPR_GESTURE_PRELUDE = r'''-- Omarchy ships default gestures; unset the ones replaced below.
+local omarchy_gestures = {}
+if _G.omarchy_default_gestures ~= false then
+  local path = package.searchpath("default.hypr.gestures", package.path)
+  local f = path and io.open(path)
+  if f then
+    for line in f:lines() do
+      if not line:match("^%s*%-%-") and not line:match('"unset"') then
+        local n, dir = line:match('hl%.gesture%(%s*{%s*fingers%s*=%s*(%d+)%s*,%s*direction%s*=%s*"(%a+)"')
+        if n then omarchy_gestures[n .. ":" .. dir] = true end
+      end
+    end
+    f:close()
+  end
+end
+local function replace_default(fingers, ...)
+  for _, dir in ipairs({ ... }) do
+    local key = fingers .. ":" .. dir
+    if omarchy_gestures[key] then
+      hl.gesture({ fingers = fingers, direction = dir, action = "unset" })
+      omarchy_gestures[key] = nil
+    end
+  end
+end'''
+
+GESTURE_LINE_RE = re.compile(r'hl\.gesture\(\s*\{\s*fingers\s*=\s*(\d+)\s*,\s*direction\s*=\s*"(\w+)"')
+
+
+def omarchy_default_gestures():
+    """{(fingers, direction)} of Omarchy's default gestures; None before Omarchy 4.6."""
+    path = os.path.join(os.environ.get("OMARCHY_PATH") or "/usr/share/omarchy", "default/hypr/gestures.lua")
+    text = read_file(path)
+    if text is None or omarchy_gestures_disabled():
+        return None
+    found = set()
+    for line in text.splitlines():
+        if line.lstrip().startswith("--") or '"unset"' in line:
+            continue
+        m = GESTURE_LINE_RE.search(line)
+        if m:
+            found.add((int(m.group(1)), m.group(2)))
+    return found
+
+
+def omarchy_gestures_disabled():
+    """omarchy_default_gestures = false set in the user's Hyprland Lua."""
+    for path in glob.glob(os.path.join(HOME, ".config/hypr/*.lua")):
+        for line in (read_file(path) or "").splitlines():
+            if re.match(r"\s*(_G\.)?omarchy_default_gestures\s*=\s*false\b", line):
+                return True
+    return False
+
+
+def gesture_slots(cfg):
+    """Each slot with its saved choice, the choices on offer and what Omarchy does there."""
+    defaults = omarchy_default_gestures()
+    out = []
+    for slot in GESTURE_SLOTS:
+        hits = [(slot["fingers"], d) for d in slot["dirs"] if defaults and (slot["fingers"], d) in defaults]
+        omarchy = OMARCHY_GESTURE_LABELS.get(hits[0], "Omarchy default") if hits else None
+        values = (["omarchy"] if omarchy else []) + slot["choices"] + ["off"]
+        value = cfg["gestures"].get(slot["key"], "omarchy")
+        if value not in values:
+            value = "off" if value == "omarchy" else ("omarchy" if omarchy else "off")
+        out.append({"key": slot["key"], "label": slot["label"], "value": value, "omarchy": omarchy,
+                    "options": [{"value": v, "label": GESTURE_CHOICE_LABELS[v]} for v in values]})
+    return out
+
+
+def gesture_lua(slot, value):
+    f = slot["fingers"]
+    if value == "workspace":
+        return [f'hl.gesture({{ fingers = {f}, direction = "horizontal", action = "workspace" }})']
+    if value == "move":
+        return [f'hl.gesture({{ fingers = {f}, direction = "left", action = function() '
+                'hl.dispatch(hl.dsp.window.move({ workspace = "e+1" })) end })',
+                f'hl.gesture({{ fingers = {f}, direction = "right", action = function() '
+                'hl.dispatch(hl.dsp.window.move({ workspace = "e-1" })) end })']
+    return [f'hl.gesture({{ fingers = {f}, direction = "{slot["dirs"][0]}", '
+            f'action = function() hl.dispatch({GESTURE_DISPATCH[value]}) end }})']
+
+
+def hypr_lua(cfg):
     b = cfg["bindings"]
     lines = [
         "-- Generated by vivobook-ctl. Do not edit; use the Vivobook panel or `vivobook-ctl gestures`.",
@@ -452,22 +588,36 @@ def render_hypr(cfg):
     if b.get("dashboard", True):
         key = str(b.get("dashboardKey", "SUPER + SHIFT + V")).replace('"', "")
         lines.append(f'o.bind("{key}", "Vivobook control", "omarchy-shell shell toggle {PLUGIN_ID}")')
-    if g.get("workspace3"):
-        lines.append('hl.gesture({ fingers = 3, direction = "horizontal", action = "workspace" })')
-    for key, direction in (("up3", "up"), ("down3", "down")):
-        dispatcher = GESTURE_ACTIONS.get(g.get(key, "none"))
-        if dispatcher:
-            lines.append(f'hl.gesture({{ fingers = 3, direction = "{direction}", '
-                         f'action = function() hl.dispatch({dispatcher}) end }})')
-    if g.get("move4"):
-        lines.append('hl.gesture({ fingers = 4, direction = "left", action = function() hl.dispatch(hl.dsp.window.move({ workspace = "e+1" })) end })')
-        lines.append('hl.gesture({ fingers = 4, direction = "right", action = function() hl.dispatch(hl.dsp.window.move({ workspace = "e-1" })) end })')
-    if g.get("pinchFloat"):
-        lines.append('hl.gesture({ fingers = 3, direction = "pinch", action = function() hl.dispatch(hl.dsp.window.float({ action = "toggle" })) end })')
+    overrides = []
+    for slot in GESTURE_SLOTS:
+        value = cfg["gestures"].get(slot["key"], "omarchy")
+        if value == "omarchy" or (value != "off" and value not in slot["choices"]):
+            continue
+        dirs = ", ".join(f'"{d}"' for d in slot["dirs"])
+        overrides.append(f'replace_default({slot["fingers"]}, {dirs})')
+        if value != "off":
+            overrides.extend(gesture_lua(slot, value))
+    if overrides:
+        lines.append(HYPR_GESTURE_PRELUDE)
+        lines.extend(overrides)
+    return "\n".join(lines) + "\n"
+
+
+def render_hypr(cfg):
+    """Write the generated Lua; True when it changed (Hyprland then needs a reload)."""
+    text = hypr_lua(cfg)
+    if read_file(HYPR_OUT) == text.strip():
+        return False
     os.makedirs(os.path.dirname(HYPR_OUT), exist_ok=True)
     with open(HYPR_OUT, "w") as f:
-        f.write("\n".join(lines) + "\n")
-    return HYPR_OUT
+        f.write(text)
+    return True
+
+
+def refresh_hypr(cfg):
+    """Re-render after a plugin update left an older generated file behind."""
+    if render_hypr(cfg):
+        hypr_reload()
 
 
 def hypr_reload():
@@ -477,33 +627,27 @@ def hypr_reload():
 
 def cmd_gestures(args):
     cfg = load_config()
-    g = cfg["gestures"]
+    slots = gesture_slots(cfg)
     if args.action == "get":
-        emit(args, {**g, "toggles": GESTURE_TOGGLES, "actions": list(GESTURE_ACTIONS)},
-             "\n".join(f"{k}={v}" for k, v in g.items()))
+        emit(args, {"slots": slots}, "\n".join(f"{sl['key']}={sl['value']}" for sl in slots))
         return
-    name, value = args.name, args.value
-    if name in GESTURE_TOGGLES:
-        if value not in ("on", "off", "true", "false"):
-            fail(f"{name} takes on|off")
-        g[name] = value in ("on", "true")
-    elif name in ("up3", "down3"):
-        if value not in GESTURE_ACTIONS:
-            fail(f"{name} takes one of {', '.join(GESTURE_ACTIONS)}")
-        g[name] = value
-    else:
-        fail(f"unknown gesture {name}")
+    slot = next((sl for sl in slots if sl["key"] == args.name), None)
+    if not slot:
+        fail(f"unknown gesture {args.name}; choose from {', '.join(sl['key'] for sl in slots)}")
+    values = [o["value"] for o in slot["options"]]
+    if args.value not in values:
+        fail(f"{args.name} takes one of {', '.join(values)}")
+    cfg["gestures"][args.name] = args.value
     save_config(cfg)
-    render_hypr(cfg)
-    hypr_reload()
-    emit(args, g, f"{name}={g[name]}")
+    refresh_hypr(cfg)
+    emit(args, {"slots": gesture_slots(cfg)}, f"{args.name}={args.value}")
 
 
 def cmd_render_hypr(args):
-    path = render_hypr(load_config())
+    render_hypr(load_config())
     if not args.no_reload:
         hypr_reload()
-    emit(args, {"path": path}, path)
+    emit(args, {"path": HYPR_OUT}, HYPR_OUT)
 
 
 # --------------------------------------------------------------------------- edge gestures daemon
@@ -587,6 +731,9 @@ def model_name():
 
 def status():
     cfg = load_config()
+    # The panel asks for status when the shell starts, so this is where an
+    # updated plugin replaces the Lua an older version generated.
+    refresh_hypr(cfg)
     charge = charge_state()
     caps = capabilities(charge)
     caps["setupDone"] = caps["rules"] and caps["rgb"] and caps["charge"]
@@ -603,7 +750,7 @@ def status():
         "charge": {**charge, "saved": cfg["charge"]["limit"], "limits": CHARGE_LIMITS},
         "copilot": {**cfg["copilot"], "resolved": copilot_command(cfg),
                     "presets": [{"value": k, "label": v[0]} for k, v in COPILOT_PRESETS.items()]},
-        "gestures": {**cfg["gestures"], "actions": list(GESTURE_ACTIONS)},
+        "gestures": {"slots": gesture_slots(cfg)},
         "edge": {**cfg["edge"], "daemon": units["vivobook-edged.service"]},
         "setupCommand": f"sudo {os.path.join(HOME, '.config/omarchy/plugins', PLUGIN_ID, 'setup.sh')}",
     }
@@ -666,7 +813,7 @@ def cmd_apply(args):
             out["rgb"] = rgb_daemon_notify()
         except SystemExit:
             out["rgb"] = "failed"
-    render_hypr(cfg)
+    refresh_hypr(cfg)
     emit(args, out, json.dumps(out))
 
 

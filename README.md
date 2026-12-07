@@ -13,7 +13,7 @@ control is also reachable from keybindings, the Omarchy menu and the command lin
 | Performance profile | `power-profiles-daemon` through `omarchy-powerprofiles-set` (quiet / balanced / performance) — CPU temperature shown alongside |
 | Battery charge limit (60 / 80 / 100 %) | `charge_control_end_threshold` via a tiny root helper, restored at boot and after resume |
 | Copilot key | The key emits `Meta+Shift+F23` (keycode 201). Omarchy binds it to its menu by default; the generated Hyprland file takes the key over and runs the action you pick (default: launch your default Omarchy agent) |
-| Touchpad gestures | Generated `hl.gesture(...)` rules: 3-finger swipe ↔ workspaces, 3-finger ↑/↓ actions, 4-finger ↔ move window, pinch to float |
+| Touchpad gestures | Works with Omarchy 4.6's default gestures: each one stays Omarchy's, or is overridden or turned off through generated `hl.gesture(...)` rules (3- and 4-finger swipes, 3-finger pinch) |
 | ASUS edge slides | `vivobook-edged` grabs the touchpad, re-emits it through uinput, and turns single-finger slides on the right edge (brightness), left edge (volume) and top edge (back/forward) into actions |
 
 ## Install
@@ -128,17 +128,37 @@ Because the bind calls `vivobook-ctl` at press time, changing the preset needs n
 
 ### Touchpad gestures
 
-Native Hyprland multi-finger gestures, rendered into
-`~/.local/state/omarchy/toggles/hypr/vivobook.lua` (a directory Omarchy sources on every
-`hyprctl reload`, so your `~/.config/hypr` files are never edited). Each toggle regenerates the
-file and reloads Hyprland.
+Omarchy 4.6 ships its own touchpad gestures, and **they are the default here**: the plugin
+changes nothing until you pick something else. Each row shows what Omarchy does on that gesture
+and offers three kinds of choice:
 
-| Row | Gesture | Action |
+- **Omarchy**: keep Omarchy's gesture (the default).
+- One of the plugin's actions, which replaces Omarchy's.
+- **Off**: no gesture at all, Omarchy's included.
+
+| Row | Omarchy 4.6 default | Plugin actions |
 |---|---|---|
-| 3-finger swipe ↔ | three fingers left/right | switch workspace (with Hyprland's live swipe animation) |
-| 4-finger swipe ↔ | four fingers left/right | move the focused window to the next / previous workspace |
-| Pinch | three-finger pinch | toggle floating for the focused window |
-| 3-finger swipe ↑ / ↓ | three fingers up / down | **Full** (fullscreen), **Max** (maximize, keeps the bar), **Close** the window, or **Off** |
+| 3-finger swipe ↔ | switch workspace | **Swipe**: switch with Hyprland's live swipe animation |
+| 3-finger swipe ↑ | AI console | **Full** (fullscreen), **Max** (maximize, keeps the bar), **Close** the window |
+| 3-finger swipe ↓ | Omarchy menu | **Full**, **Max**, **Close** |
+| 4-finger swipe ↔ | move window to the neighbouring workspace | **Move**: carry the window to the next / previous workspace |
+| 4-finger swipe ↓ | fullscreen | **Full**, **Max**, **Close** |
+| 3-finger pinch | none | **Float**: toggle floating for the focused window |
+
+Overrides are rendered into `~/.local/state/omarchy/toggles/hypr/vivobook.lua`, a directory
+Omarchy sources after its defaults on every `hyprctl reload`, so your `~/.config/hypr` files are
+never edited. Hyprland refuses a second gesture on the same fingers and direction, and refuses
+to unset one that does not exist, so the generated file reads Omarchy's
+`default/hypr/gestures.lua` at load time and unsets only the defaults it replaces. If Omarchy
+changes its gestures, or you turn them off with `omarchy_default_gestures = false` in
+`hyprland.lua`, nothing breaks: the **Omarchy** choice disappears from rows Omarchy no longer
+covers. On Omarchy before 4.6 there are no defaults, so rows offer only the plugin's actions and
+**Off**.
+
+Upgrading from 0.1.x resets gesture settings to Omarchy's defaults once, since the old ones were
+chosen before Omarchy had any (on Omarchy before 4.6 the old choices carry over instead). The
+panel, or `vivobook-ctl apply` at login, then rewrites the generated file and reloads Hyprland,
+which clears the "Gesture will be overshadowed" errors that 0.1.3 shows on Omarchy 4.6.
 
 ### Edge slides
 
@@ -186,7 +206,7 @@ vivobook-ctl rgb set RRGGBB | effect static|breathing|rainbow|off | auto | next 
 vivobook-ctl profile set quiet|balanced|performance | cycle
 vivobook-ctl charge set 60|80|100 | cycle
 vivobook-ctl copilot set agent-pick|agent|dashboard|menu | set custom --command "..." | run
-vivobook-ctl gestures set workspace3|move4|pinchFloat on|off | set up3|down3 fullscreen|maximized|close|none
+vivobook-ctl gestures get | set swipe3|up3|down3|swipe4|down4|pinch3 omarchy|off|<action>
 vivobook-ctl edge enable|disable|toggle|status | set zonePct|stepPx|right|left|top <value>
 ```
 
