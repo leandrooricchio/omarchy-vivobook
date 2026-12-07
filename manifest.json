@@ -2,17 +2,17 @@
   "schemaVersion": 1,
   "id": "io.github.leandrooricchio.vivobook",
   "name": "Vivobook Control",
-  "version": "0.1.3",
+  "version": "0.2.0",
   "author": "Leandro Oricchio",
   "license": "MIT",
-  "description": "ASUS Vivobook S 14 controls: keyboard backlight and RGB, performance mode, charge limit, Copilot key and touchpad gestures in one Omarchy panel.",
+  "description": "ASUS Vivobook S 14 controls: keyboard backlight and RGB, performance mode, charge limit, Copilot key and touchpad gestures in one Omarchy panel. Keeps Omarchy 4.6's default gestures, with per-gesture overrides or off.",
   "kinds": ["bar-widget"],
   "entryPoints": {
     "barWidget": "Panel.qml"
   },
   "barWidget": {
     "displayName": "Vivobook",
-    "description": "Laptop hardware dashboard: keyboard light and RGB, performance profile, charge limit, Copilot key, touchpad gestures.",
+    "description": "Laptop hardware dashboard: keyboard light and RGB, performance profile, charge limit, Copilot key, touchpad gestures (Omarchy 4.6 defaults or your overrides).",
     "category": "System",
     "allowMultiple": false,
     "defaultSection": "right",
