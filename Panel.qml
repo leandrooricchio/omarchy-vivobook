@@ -22,6 +22,9 @@ Panel {
   property var st: ({})
   property bool loaded: false
   property var queue: []
+  // Once per shell session: replace Lua left by an older plugin version through the
+  // explicit render-hypr write path (status itself never writes).
+  property bool hyprRenderTried: false
 
   // Keyboard cursor: section id, row within section, column within a group row.
   property bool cursorActive: false
@@ -196,7 +199,13 @@ Panel {
       waitForEnd: true
       onStreamFinished: {
         var parsed = Model.parseStatus(text)
-        if (Object.keys(parsed).length) { root.st = parsed; root.loaded = true }
+        if (Object.keys(parsed).length) {
+          root.st = parsed; root.loaded = true
+          if (Model.get(parsed, "gestures.hyprStale", false) && !root.hyprRenderTried) {
+            root.hyprRenderTried = true
+            root.run(["render-hypr"])
+          }
+        }
       }
     }
   }

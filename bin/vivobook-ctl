@@ -14,6 +14,7 @@ import re
 import shlex
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -128,7 +129,8 @@ def merge(base, override):
     return out
 
 
-def load_config():
+def load_config(persist=True):
+    """Read the config. persist=False keeps a 0.1.x migration in memory only (read-only callers)."""
     try:
         with open(CONFIG_PATH) as f:
             data = json.load(f)
@@ -144,7 +146,8 @@ def load_config():
         cfg = merge(DEFAULT_CONFIG, data)
         if omarchy_default_gestures() is None:
             cfg["gestures"].update(migrate_old_gestures(old))
-        save_config(cfg)
+        if persist:
+            save_config(cfg)
         return cfg
     return merge(DEFAULT_CONFIG, data)
 
@@ -603,14 +606,63 @@ def hypr_lua(cfg):
     return "\n".join(lines) + "\n"
 
 
+def hypr_out_problem():
+    """Why HYPR_OUT must not be written, or None. Never follows a link."""
+    parent = os.path.dirname(HYPR_OUT)
+    if os.path.islink(parent):
+        return f"{parent} is a symlink; refusing to write {HYPR_OUT}"
+    try:
+        st = os.lstat(HYPR_OUT)
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISREG(st.st_mode):
+        return f"{HYPR_OUT} is not a regular file (symlink?); refusing to replace it"
+    if st.st_uid != os.getuid():
+        return f"{HYPR_OUT} is not owned by the current user; refusing to replace it"
+    return None
+
+
+def hypr_stale(cfg):
+    """True when the generated Lua is missing or out of date. Read-only."""
+    if hypr_out_problem():
+        return False
+    return read_file(HYPR_OUT) != hypr_lua(cfg).strip()
+
+
 def render_hypr(cfg):
-    """Write the generated Lua; True when it changed (Hyprland then needs a reload)."""
+    """Atomically replace the plugin-owned Lua; True when it changed (Hyprland then needs a reload).
+
+    The file is only ever replaced by rename inside its directory, opened with
+    O_NOFOLLOW, so a symlink at (or above) the destination is never written through.
+    """
+    problem = hypr_out_problem()
+    if problem:
+        fail(problem)
     text = hypr_lua(cfg)
     if read_file(HYPR_OUT) == text.strip():
         return False
-    os.makedirs(os.path.dirname(HYPR_OUT), exist_ok=True)
-    with open(HYPR_OUT, "w") as f:
-        f.write(text)
+    parent = os.path.dirname(HYPR_OUT)
+    os.makedirs(parent, exist_ok=True)
+    name = os.path.basename(HYPR_OUT)
+    dfd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    tmp = f".{name}.{os.getpid()}.tmp"
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644, dir_fd=dfd)
+        try:
+            with os.fdopen(fd, "w") as f:
+                f.write(text)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, name, src_dir_fd=dfd, dst_dir_fd=dfd)
+        except BaseException:
+            try:
+                os.unlink(tmp, dir_fd=dfd)
+            except OSError:
+                pass
+            raise
+        os.fsync(dfd)
+    finally:
+        os.close(dfd)
     return True
 
 
@@ -653,7 +705,7 @@ def cmd_render_hypr(args):
 # --------------------------------------------------------------------------- edge gestures daemon
 
 def edge_state():
-    cfg = load_config()
+    cfg = load_config(persist=False)
     unit = user_unit_state("vivobook-edged.service")["vivobook-edged.service"]
     return {**cfg["edge"], "daemon": unit}
 
@@ -730,10 +782,9 @@ def model_name():
 
 
 def status():
-    cfg = load_config()
-    # The panel asks for status when the shell starts, so this is where an
-    # updated plugin replaces the Lua an older version generated.
-    refresh_hypr(cfg)
+    # Read-only: status never writes. The panel calls `render-hypr` itself when
+    # hyprStale says an older version's Lua is still in place.
+    cfg = load_config(persist=False)
     charge = charge_state()
     caps = capabilities(charge)
     caps["setupDone"] = caps["rules"] and caps["rgb"] and caps["charge"]
@@ -750,7 +801,8 @@ def status():
         "charge": {**charge, "saved": cfg["charge"]["limit"], "limits": CHARGE_LIMITS},
         "copilot": {**cfg["copilot"], "resolved": copilot_command(cfg),
                     "presets": [{"value": k, "label": v[0]} for k, v in COPILOT_PRESETS.items()]},
-        "gestures": {"slots": gesture_slots(cfg)},
+        "gestures": {"slots": gesture_slots(cfg), "hyprStale": hypr_stale(cfg),
+                     "hyprProblem": hypr_out_problem()},
         "edge": {**cfg["edge"], "daemon": units["vivobook-edged.service"]},
         "setupCommand": f"sudo {os.path.join(HOME, '.config/omarchy/plugins', PLUGIN_ID, 'setup.sh')}",
     }
@@ -813,7 +865,10 @@ def cmd_apply(args):
             out["rgb"] = rgb_daemon_notify()
         except SystemExit:
             out["rgb"] = "failed"
-    refresh_hypr(cfg)
+    try:
+        refresh_hypr(cfg)
+    except SystemExit:
+        out["hypr"] = "refused"
     emit(args, out, json.dumps(out))
 
 
