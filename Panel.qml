@@ -3,6 +3,7 @@ import QtQuick.Controls
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 import "Model.js" as Model
 
@@ -42,7 +43,7 @@ Panel {
   readonly property var copilot: Model.get(st, "copilot", {})
   readonly property var gestures: Model.get(st, "gestures", {})
   readonly property var edge: Model.get(st, "edge", {})
-  readonly property color fg: root.bar ? root.bar.foreground : Color.foreground
+  readonly property color fg: root.bar ? root.bar.foreground : Commons.Color.foreground
   readonly property string ff: root.bar ? root.bar.fontFamily : Style.font.family
   readonly property color dim: Qt.darker(fg, 1.4)
 
@@ -418,7 +419,7 @@ Panel {
               Text {
                 id: rgbValue
                 text: root.caps.rgb ? ("#" + String(root.rgb.color || "") + (root.rgb.daemon === "active" ? "" : " · daemon off")) : "locked · run setup"
-                color: root.caps.rgb ? root.dim : Color.urgent
+                color: root.caps.rgb ? root.dim : Commons.Color.urgent
                 font.family: root.ff; font.pixelSize: Style.font.caption; font.bold: true
                 anchors.right: parent.right; anchors.rightMargin: Style.space(6); anchors.verticalCenter: parent.verticalCenter
               }
@@ -444,7 +445,7 @@ Panel {
                   radius: Style.cornerRadius > 0 ? Style.space(6) : 0
                   color: "#" + modelData
                   border.width: active ? 2 : (hot ? Style.hoverBorderWidth : 0)
-                  border.color: active ? root.fg : Style.hoverBorderFor(root.fg, Color.accent)
+                  border.color: active ? root.fg : Style.hoverBorderFor(root.fg, Commons.Color.accent)
                   Text {
                     anchors.centerIn: parent
                     visible: parent.active
@@ -523,7 +524,7 @@ Panel {
               Text {
                 id: batValue
                 text: root.caps.charge ? Model.batteryText(root.charge) : "locked · run setup"
-                color: root.caps.charge ? root.dim : Color.urgent
+                color: root.caps.charge ? root.dim : Commons.Color.urgent
                 font.family: root.ff; font.pixelSize: Style.font.caption; font.bold: true
                 anchors.right: parent.right; anchors.rightMargin: Style.space(6); anchors.verticalCenter: parent.verticalCenter
               }
@@ -671,8 +672,8 @@ Panel {
             width: parent.width
             visible: root.loaded && root.caps.setupDone !== true
             radius: Style.cornerRadius
-            color: Util.alpha(Color.urgent, 0.10)
-            borderSpec: Border.flat(Util.alpha(Color.urgent, 0.6), Math.max(1, Style.normalBorderWidth))
+            color: Util.alpha(Commons.Color.urgent, 0.10)
+            borderSpec: Border.flat(Util.alpha(Commons.Color.urgent, 0.6), Math.max(1, Style.normalBorderWidth))
             implicitHeight: setupColumn.implicitHeight + Style.space(24)
 
             Column {
