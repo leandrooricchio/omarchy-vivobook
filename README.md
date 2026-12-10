@@ -224,6 +224,12 @@ State lives in `~/.config/omarchy/vivobook/config.json`; the generated Hyprland 
 reload — nothing under `~/.config/hypr` is touched). `showKbdLevelInBar` is a normal bar-widget
 setting in `shell.json`.
 
+### Language
+
+The panel follows Omarchy's language and comes in English and Brazilian Portuguese
+(`i18n/en.json`, `i18n/pt-BR.json`); any other language shows English. `vivobook-ctl` and its
+on-screen messages stay in English.
+
 ## Development
 
 ```bash
