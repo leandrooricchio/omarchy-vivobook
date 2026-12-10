@@ -16,6 +16,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+
+      # Panel logic, complete catalogs, plain text everywhere.
+      - name: Model tests
+        run: node tests/model.test.js
+
       - name: Python helpers parse
         run: |
           for f in bin/vivobook-ctl bin/vivobook-edged bin/vivobook-rgbd bin/lamparray.py; do
@@ -44,5 +52,5 @@ jobs:
           diff <(sed -n '/^PAYLOAD=(/,/^)/p' setup.sh | sed '1d;$d' | awk '{print $1}' | sort) \
                <(awk '{print $2}' SHA256SUMS | sort)
 
-      - name: Manifest is valid JSON
-        run: python3 -m json.tool manifest.json > /dev/null
+      - name: Manifest and catalogs are valid JSON
+        run: for f in manifest.json i18n/*.json; do python3 -m json.tool "$f" > /dev/null; done

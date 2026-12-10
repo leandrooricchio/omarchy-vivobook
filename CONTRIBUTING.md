@@ -51,6 +51,7 @@ through a pull request, and its checks have to pass.
 3. Run the checks:
 
    ```bash
+   node tests/model.test.js
    sha256sum --check --strict SHA256SUMS
    for f in setup.sh uninstall.sh dev.sh; do bash -n $f; done
    omarchy plugin validate .
@@ -66,6 +67,9 @@ when releasing.
 
 - Nothing runs as root at runtime. A change to `setup.sh`, `system/` or the
   sudoers entry needs its reason in the pull request.
+- Every user-visible string in the panel goes through
+  `strings.t("key", "English")`, with the key in both `i18n/en.json` and
+  `i18n/pt-BR.json`.
 - If you change a file listed in `SHA256SUMS`, run `tools/make-sums.sh` and
   commit the result.
 - Say which laptop model you tested on, or that you could not test on one.

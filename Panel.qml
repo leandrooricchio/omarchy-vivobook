@@ -16,6 +16,14 @@ Panel {
   // manageIpc: false so this panel owns the IpcHandler and can add methods.
   manageIpc: false
 
+  // The plugin's own catalogs (i18n/<language>.json), following Omarchy's
+  // language live. Model.js takes `tr` wherever it words something.
+  Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
+  readonly property var tr: ({
+    t: function(key, english) { return strings.t(key, english) },
+    formatNumber: function(value, decimals) { return Commons.I18n.formatNumber(value, decimals) }
+  })
+
   readonly property string ctl: Qt.resolvedUrl("bin/vivobook-ctl").toString().replace(/^file:\/\//, "")
   readonly property string configPath: Quickshell.env("HOME") + "/.config/omarchy/vivobook/config.json"
   readonly property bool showKbdLevel: String(setting("showKbdLevelInBar", "false")) === "true"
@@ -357,10 +365,11 @@ Panel {
             foreground: root.fg
             fontFamily: root.ff
             title: Model.get(root.st, "model", "Vivobook")
-            meta: (Model.profileLabel(root.profile.platform) + " · " + Model.tempText(root.profile.cpuC)).toUpperCase()
-            detail: root.loaded ? "" : "Loading…"
+            meta: (Model.profileLabel(root.profile.platform, root.tr) + " · " + Model.tempText(root.profile.cpuC, root.tr)).toUpperCase()
+            detail: root.loaded ? "" : strings.t("panel.loading", "Loading…")
             iconComponent: Component {
               Text {
+                textFormat: Text.PlainText
                 text: "󰌌"
                 color: root.fg
                 font.family: root.ff
@@ -378,8 +387,9 @@ Panel {
             Item {
               width: parent.width
               implicitHeight: Math.max(kbdHeader.implicitHeight, kbdValue.implicitHeight)
-              PanelSectionHeader { id: kbdHeader; text: "KEYBOARD LIGHT"; foreground: root.fg; fontFamily: root.ff; anchors.left: parent.left; anchors.verticalCenter: parent.verticalCenter }
+              PanelSectionHeader { id: kbdHeader; text: strings.t("section.keyboard", "KEYBOARD LIGHT"); foreground: root.fg; fontFamily: root.ff; anchors.left: parent.left; anchors.verticalCenter: parent.verticalCenter }
               Text {
+                textFormat: Text.PlainText
                 id: kbdValue
                 text: (kbdSlider.dragging ? Math.round(kbdSlider.liveValue) : root.kbdLevel) + " / " + root.kbdMax
                 color: root.dim; font.family: root.ff; font.pixelSize: Style.font.caption; font.bold: true
@@ -415,10 +425,13 @@ Panel {
               width: parent.width
               implicitHeight: Math.max(rgbHeader.implicitHeight, rgbValue.implicitHeight)
               visible: root.caps.rgbDevice === true
-              PanelSectionHeader { id: rgbHeader; text: "RGB COLOR"; foreground: root.fg; fontFamily: root.ff; anchors.left: parent.left; anchors.verticalCenter: parent.verticalCenter }
+              PanelSectionHeader { id: rgbHeader; text: strings.t("section.rgb", "RGB COLOR"); foreground: root.fg; fontFamily: root.ff; anchors.left: parent.left; anchors.verticalCenter: parent.verticalCenter }
               Text {
+                textFormat: Text.PlainText
                 id: rgbValue
-                text: root.caps.rgb ? ("#" + String(root.rgb.color || "") + (root.rgb.daemon === "active" ? "" : " · daemon off")) : "locked · run setup"
+                text: !root.caps.rgb ? strings.t("panel.locked", "locked · run setup")
+                  : root.rgb.daemon === "active" ? "#" + String(root.rgb.color || "")
+                  : Model.fill(strings.t("rgb.daemonOff", "%1 · daemon off"), "#" + String(root.rgb.color || ""))
                 color: root.caps.rgb ? root.dim : Commons.Color.urgent
                 font.family: root.ff; font.pixelSize: Style.font.caption; font.bold: true
                 anchors.right: parent.right; anchors.rightMargin: Style.space(6); anchors.verticalCenter: parent.verticalCenter
@@ -447,6 +460,7 @@ Panel {
                   border.width: active ? 2 : (hot ? Style.hoverBorderWidth : 0)
                   border.color: active ? root.fg : Style.hoverBorderFor(root.fg, Commons.Color.accent)
                   Text {
+                    textFormat: Text.PlainText
                     anchors.centerIn: parent
                     visible: parent.active
                     text: "󰄬"
@@ -471,7 +485,7 @@ Panel {
               enabled: root.caps.rgb === true
               opacity: enabled ? 1 : 0.45
               fontSize: Style.font.caption
-              options: (root.rgb.modes || []).map(function(m) { return { value: m, label: m === "breathing" ? "Breathe" : m.charAt(0).toUpperCase() + m.slice(1), icon: Model.rgbModeGlyph(m) } })
+              options: (root.rgb.modes || []).map(function(m) { return { value: m, label: Model.rgbModeLabel(m, root.tr), icon: Model.rgbModeGlyph(m) } })
               value: String(root.rgb.mode || "")
               cursorIndex: root.cursorOn("effect", 0) ? root.focusCol : -1
               onChanged: function(v) { root.setEffect(v) }
@@ -490,10 +504,11 @@ Panel {
             Item {
               width: parent.width
               implicitHeight: Math.max(perfHeader.implicitHeight, perfValue.implicitHeight)
-              PanelSectionHeader { id: perfHeader; text: "PERFORMANCE"; foreground: root.fg; fontFamily: root.ff; anchors.left: parent.left; anchors.verticalCenter: parent.verticalCenter }
+              PanelSectionHeader { id: perfHeader; text: strings.t("section.performance", "PERFORMANCE"); foreground: root.fg; fontFamily: root.ff; anchors.left: parent.left; anchors.verticalCenter: parent.verticalCenter }
               Text {
+                textFormat: Text.PlainText
                 id: perfValue
-                text: "CPU " + Model.tempText(root.profile.cpuC)
+                text: "CPU " + Model.tempText(root.profile.cpuC, root.tr)
                 color: root.dim; font.family: root.ff; font.pixelSize: Style.font.caption; font.bold: true
                 anchors.right: parent.right; anchors.rightMargin: Style.space(6); anchors.verticalCenter: parent.verticalCenter
               }
@@ -501,7 +516,7 @@ Panel {
 
             Segmented {
               width: parent.width
-              options: (root.profile.choices || []).map(function(p) { return { value: p, label: Model.profileLabel(p), icon: Model.profileGlyph(p) } })
+              options: (root.profile.choices || []).map(function(p) { return { value: p, label: Model.profileLabel(p, root.tr), icon: Model.profileGlyph(p) } })
               value: String(root.profile.platform || "")
               cursorIndex: root.cursorOn("profile", 0) ? root.focusCol : -1
               onChanged: function(v) { root.setProfile(v) }
@@ -520,10 +535,11 @@ Panel {
             Item {
               width: parent.width
               implicitHeight: Math.max(batHeader.implicitHeight, batValue.implicitHeight)
-              PanelSectionHeader { id: batHeader; text: "CHARGE LIMIT"; foreground: root.fg; fontFamily: root.ff; anchors.left: parent.left; anchors.verticalCenter: parent.verticalCenter }
+              PanelSectionHeader { id: batHeader; text: strings.t("section.charge", "CHARGE LIMIT"); foreground: root.fg; fontFamily: root.ff; anchors.left: parent.left; anchors.verticalCenter: parent.verticalCenter }
               Text {
+                textFormat: Text.PlainText
                 id: batValue
-                text: root.caps.charge ? Model.batteryText(root.charge) : "locked · run setup"
+                text: root.caps.charge ? Model.batteryText(root.charge, root.tr) : strings.t("panel.locked", "locked · run setup")
                 color: root.caps.charge ? root.dim : Commons.Color.urgent
                 font.family: root.ff; font.pixelSize: Style.font.caption; font.bold: true
                 anchors.right: parent.right; anchors.rightMargin: Style.space(6); anchors.verticalCenter: parent.verticalCenter
@@ -534,7 +550,7 @@ Panel {
               width: parent.width
               enabled: root.caps.charge === true
               opacity: enabled ? 1 : 0.45
-              options: (root.charge.limits || []).map(function(l) { return { value: String(l), label: l + "%", icon: l >= 100 ? "󰁹" : (l >= 80 ? "󰂁" : "󰁾") } })
+              options: (root.charge.limits || []).map(function(l) { return { value: String(l), label: Model.percentText(l, root.tr), icon: l >= 100 ? "󰁹" : (l >= 80 ? "󰂁" : "󰁾") } })
               value: String(root.charge.limit || "")
               cursorIndex: root.cursorOn("charge", 0) ? root.focusCol : -1
               onChanged: function(v) { root.setCharge(v) }
@@ -552,8 +568,9 @@ Panel {
             Item {
               width: parent.width
               implicitHeight: Math.max(cpHeader.implicitHeight, cpValue.implicitHeight)
-              PanelSectionHeader { id: cpHeader; text: "COPILOT KEY"; foreground: root.fg; fontFamily: root.ff; anchors.left: parent.left; anchors.verticalCenter: parent.verticalCenter }
+              PanelSectionHeader { id: cpHeader; text: strings.t("section.copilot", "COPILOT KEY"); foreground: root.fg; fontFamily: root.ff; anchors.left: parent.left; anchors.verticalCenter: parent.verticalCenter }
               Text {
+                textFormat: Text.PlainText
                 id: cpValue
                 text: String(root.copilot.resolved || "—")
                 color: root.dim; font.family: root.ff; font.pixelSize: Style.font.caption
@@ -569,7 +586,7 @@ Panel {
               showLabel: false
               foreground: root.fg
               fontFamily: root.ff
-              options: root.copilot.presets || []
+              options: Model.copilotOptions(root.copilot.presets, root.tr)
               value: String(root.copilot.action || "agent-pick")
               hasCursor: root.cursorOn("copilot", 0)
               onChanged: function(v) {
@@ -586,7 +603,7 @@ Panel {
               foreground: root.fg
               font.family: root.ff
               font.pixelSize: Style.font.bodySmall
-              placeholderText: "Command to run, e.g. omarchy-launch-browser"
+              placeholderText: Model.fill(strings.t("copilot.placeholder", "Command to run, e.g. %1"), "omarchy-launch-browser")
               text: String(root.copilot.action) === "custom" ? String(root.copilot.command || "") : ""
               onAccepted: { root.setCopilotCommand(text); keyCatcher.forceActiveFocus() }
               Keys.onEscapePressed: keyCatcher.forceActiveFocus()
@@ -600,7 +617,7 @@ Panel {
             width: parent.width
             spacing: Style.space(8)
 
-            PanelSectionHeader { text: "TOUCHPAD GESTURES"; foreground: root.fg; fontFamily: root.ff }
+            PanelSectionHeader { text: strings.t("section.gestures", "TOUCHPAD GESTURES"); foreground: root.fg; fontFamily: root.ff }
 
             Repeater {
               model: root.gestures.slots || []
@@ -613,13 +630,15 @@ Panel {
                   width: parent.width
                   implicitHeight: swipeLabel.implicitHeight
                   Text {
+                    textFormat: Text.PlainText
                     id: swipeLabel
-                    text: modelData.label
+                    text: Model.gestureLabel(modelData, root.tr)
                     anchors.left: parent.left; anchors.verticalCenter: parent.verticalCenter
                     color: root.fg; font.family: root.ff; font.pixelSize: Style.font.bodySmall
                   }
                   Text {
-                    text: Model.gestureCaption(modelData)
+                    textFormat: Text.PlainText
+                    text: Model.gestureCaption(modelData, root.tr)
                     anchors.left: swipeLabel.right; anchors.leftMargin: Style.space(10)
                     anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
                     horizontalAlignment: Text.AlignRight
@@ -630,7 +649,7 @@ Panel {
                 Segmented {
                   width: parent.width
                   fontSize: Style.font.caption
-                  options: modelData.options || []
+                  options: Model.gestureOptions(modelData, root.tr)
                   value: String(modelData.value || "")
                   cursorIndex: root.cursorOn("gestures", index) ? root.focusCol : -1
                   onChanged: function(v) { root.setGesture(modelData.key, v) }
@@ -647,15 +666,15 @@ Panel {
             width: parent.width
             spacing: Style.space(8)
 
-            PanelSectionHeader { text: "EDGE SLIDES"; foreground: root.fg; fontFamily: root.ff }
+            PanelSectionHeader { text: strings.t("section.edge", "EDGE SLIDES"); foreground: root.fg; fontFamily: root.ff }
 
             Toggle {
               readonly property bool ready: root.caps.uinput === true && root.caps.touchpad === true && root.caps.evdev === true
               width: parent.width
-              label: "ASUS edge gestures"
+              label: strings.t("edge.label", "ASUS edge gestures")
               description: ready
-                ? "Right edge: brightness · Left edge: volume · Top edge: back / forward"
-                : "Locked · run setup to enable the touchpad edge daemon"
+                ? strings.t("edge.description", "Right edge: brightness · Left edge: volume · Top edge: back / forward")
+                : strings.t("edge.locked", "Locked · run setup to enable the touchpad edge daemon")
               checked: root.edge.daemon === "active"
               enabled: ready
               opacity: ready ? 1 : 0.45
@@ -685,19 +704,21 @@ Panel {
               spacing: Style.space(8)
 
               Text {
+                textFormat: Text.PlainText
                 width: parent.width
-                text: "One-time setup unlocks keyboard RGB, the charge limit and edge gestures."
+                text: strings.t("setup.message", "One-time setup unlocks keyboard RGB, the charge limit and edge gestures.")
                 wrapMode: Text.WordWrap
                 color: root.fg; font.family: root.ff; font.pixelSize: Style.font.bodySmall
               }
               Text {
+                textFormat: Text.PlainText
                 width: parent.width
                 text: String(Model.get(root.st, "setupCommand", ""))
                 elide: Text.ElideMiddle
                 color: root.dim; font.family: root.ff; font.pixelSize: Style.font.caption
               }
               Button {
-                text: "Copy command"
+                text: strings.t("setup.copy", "Copy command")
                 iconText: "󰆏"
                 bordered: true
                 foreground: root.fg
