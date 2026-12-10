@@ -272,6 +272,13 @@ logged-in seat user via udev `uaccess` ACLs.
 - The fan on this model exposes no curve or PWM control, so the plugin does not show or touch it.
 - The Copilot key needs kernel ≥ 6.14 to be reported as `F23`.
 
+## Contributing
+
+Found a bug or have an idea? [Open an issue](https://github.com/leandrooricchio/omarchy-vivobook/issues/new/choose). To
+send a change, read [CONTRIBUTING.md](CONTRIBUTING.md) first: every change
+goes through a pull request. Report security problems
+[privately](https://github.com/leandrooricchio/omarchy-vivobook/security/advisories/new).
+
 ## License
 
 MIT
