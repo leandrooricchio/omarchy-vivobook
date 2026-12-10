@@ -1,0 +1,48 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# Tests only read the checkout; the token needs nothing more.
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Python helpers parse
+        run: |
+          for f in bin/vivobook-ctl bin/vivobook-edged bin/vivobook-rgbd bin/lamparray.py; do
+            python3 -c 'import ast, sys; ast.parse(open(sys.argv[1]).read(), sys.argv[1])' "$f"
+          done
+
+      - name: Shell scripts parse
+        run: |
+          for f in setup.sh uninstall.sh dev.sh tools/make-sums.sh system/vivobook-charge system/vivobook-sleep system/vivobook-uninstall; do
+            bash -n "$f"
+          done
+
+      # The panel, keybindings, systemd units and setup.sh run these directly.
+      # A lost mode bit breaks them with a permission error and nothing else
+      # would notice.
+      - name: Scripts are executable
+        run: |
+          for f in bin/vivobook-ctl bin/vivobook-edged bin/vivobook-rgbd setup.sh uninstall.sh dev.sh tools/make-sums.sh system/vivobook-charge system/vivobook-sleep system/vivobook-uninstall; do
+            test -x "$f" || { echo "$f is not executable" >&2; exit 1; }
+          done
+
+      # setup.sh refuses to run as root unless every payload file matches.
+      - name: SHA256SUMS matches the setup payload
+        run: |
+          sha256sum --check --strict SHA256SUMS
+          diff <(sed -n '/^PAYLOAD=(/,/^)/p' setup.sh | sed '1d;$d' | awk '{print $1}' | sort) \
+               <(awk '{print $2}' SHA256SUMS | sort)
+
+      - name: Manifest is valid JSON
+        run: python3 -m json.tool manifest.json > /dev/null
